@@ -16,6 +16,21 @@ CREATE TABLE IF NOT EXISTS sessions (
   seen_at BIGINT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS google_drive_sessions (
+  session_hash TEXT PRIMARY KEY REFERENCES sessions(token_hash) ON DELETE CASCADE,
+  state_hash TEXT NOT NULL UNIQUE,
+  redirect_uri TEXT NOT NULL,
+  verifier TEXT,
+  flow_expires_at BIGINT NOT NULL,
+  access_token TEXT,
+  token_expires_at BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS drive_operations (
+  operation_key TEXT PRIMARY KEY,
+  expires_at BIGINT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY,
   code TEXT NOT NULL UNIQUE,

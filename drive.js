@@ -1,4 +1,4 @@
-const { createHash, randomBytes } = require('node:crypto');
+const { createCipheriv, createDecipheriv, createHash, randomBytes } = require('node:crypto');
 const { createReadStream } = require('node:fs');
 const { Readable } = require('node:stream');
 const { AppError, ensure, driveLink } = require('./shared');
@@ -38,7 +38,7 @@ function fileLink(file, source) {
 }
 
 class GoogleDrive {
-  constructor({ googleClientId, googleClientSecret, googleFetch = fetch }) {
+  constructor({ googleClientId, googleClientSecret, googleFetch = fetch }, store) {
     if (Boolean(googleClientId) !== Boolean(googleClientSecret)) {
       throw new Error('Cần thiết lập cả ITFLOW_GOOGLE_CLIENT_ID và ITFLOW_GOOGLE_CLIENT_SECRET.');
     }
@@ -46,24 +46,40 @@ class GoogleDrive {
     this.clientSecret = googleClientSecret;
     this.enabled = Boolean(googleClientId);
     this.fetch = googleFetch;
-    this.flows = new Map();
-    this.tokens = new Map();
+    this.store = store;
+    if (this.enabled) this.key = createHash('sha256').update('itflow/google-token/v1\0').update(googleClientSecret).digest();
   }
 
-  prune(entries) {
-    const now = Date.now();
-    for (const [key, data] of entries) if (data.expires <= now) entries.delete(key);
+  encryptToken(token, sessionHash) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', this.key, iv);
+    cipher.setAAD(Buffer.from(sessionHash));
+    const payload = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), payload]).toString('base64url');
   }
 
-  start(session, origin) {
+  async token(session) {
+    if (!this.enabled) return null;
+    const stored = await this.store.googleToken(session);
+    if (!stored) return null;
+    try {
+      const data = Buffer.from(stored, 'base64url');
+      const decipher = createDecipheriv('aes-256-gcm', this.key, data.subarray(0, 12));
+      decipher.setAAD(Buffer.from(createHash('sha256').update(session).digest('hex')));
+      decipher.setAuthTag(data.subarray(12, 28));
+      const token = Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString('utf8');
+      return { stored, token };
+    } catch {
+      return null;
+    }
+  }
+
+  async start(session, origin) {
     ensure(this.enabled, 'Máy chủ ITFlow chưa được cấu hình Google Drive.', 503);
-    this.prune(this.flows);
-    for (const [state, flow] of this.flows) if (flow.session === session) this.flows.delete(state);
-    ensure(this.flows.size < 512, 'Máy chủ đang xử lý nhiều kết nối Google. Hãy thử lại sau.', 503);
     const state = randomBytes(32).toString('hex');
     const verifier = randomBytes(32).toString('base64url');
     const redirectUri = origin + callbackPath;
-    this.flows.set(state, { session, verifier, redirectUri, expires: Date.now() + 600_000 });
+    await this.store.startGoogleFlow(session, state, verifier, redirectUri);
     const url = new URL(oauthEndpoint);
     url.search = new URLSearchParams({
       client_id: this.clientId, redirect_uri: redirectUri, response_type: 'code', scope: driveScope,
@@ -73,13 +89,12 @@ class GoogleDrive {
     return { state, url: url.href };
   }
 
-  async finish(origin, query, cookie, isSessionActive) {
+  async finish(origin, query, cookie) {
     const state = query.get('state');
-    this.prune(this.flows);
-    const flow = state && state === cookie ? this.flows.get(state) : null;
-    if (!flow || flow.redirectUri !== origin + callbackPath) return 'failed';
-    this.flows.delete(state);
-    if (!await isSessionActive(flow.session)) return 'failed';
+    if (!this.enabled || state !== cookie || !/^[a-f0-9]{64}$/.test(state ?? '')) return 'failed';
+    const redirectUri = origin + callbackPath;
+    const flow = await this.store.consumeGoogleFlow(state, redirectUri);
+    if (!flow) return 'failed';
     if (query.has('error')) return 'denied';
     const code = query.get('code');
     if (!code || code.length > 2048) return 'failed';
@@ -87,41 +102,37 @@ class GoogleDrive {
       const response = await this.fetch(tokenEndpoint, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
         body: new URLSearchParams({ code, client_id: this.clientId, client_secret: this.clientSecret,
-          redirect_uri: flow.redirectUri, grant_type: 'authorization_code', code_verifier: flow.verifier }),
+          redirect_uri: redirectUri, grant_type: 'authorization_code', code_verifier: flow.verifier }),
       });
       if (!response.ok) return 'failed';
       const data = await response.json();
-      if (typeof data.access_token !== 'string' || !Number.isFinite(data.expires_in)
-        || data.expires_in <= 30 || !data.scope?.split(/\s+/).includes(driveScope)
-        || !await isSessionActive(flow.session)) return 'failed';
-      this.prune(this.tokens);
-      this.tokens.set(flow.session, { accessToken: data.access_token, expires: Date.now() + (data.expires_in - 30) * 1000 });
-      return 'connected';
+      if (typeof data.access_token !== 'string' || !data.access_token || !Number.isFinite(data.expires_in)
+        || data.expires_in <= 30 || !data.scope?.split(/\s+/).includes(driveScope)) return 'failed';
+      const expires = Date.now() + Math.floor((data.expires_in - 30) * 1000);
+      return await this.store.saveGoogleToken(state, this.encryptToken(data.access_token, flow.session_hash), expires)
+        ? 'connected' : 'failed';
     } catch {
       return 'failed';
     }
   }
 
-  status(session) {
-    this.prune(this.tokens);
-    return { enabled: this.enabled, connected: this.tokens.has(session) };
+  async status(session) {
+    return { enabled: this.enabled, connected: Boolean(await this.token(session)) };
   }
 
   disconnect(session) {
-    this.tokens.delete(session);
-    for (const [state, flow] of this.flows) if (flow.session === session) this.flows.delete(state);
+    return this.store.disconnectGoogle(session);
   }
 
   async request(session, url, init = {}, allowedStatuses = []) {
     ensure(this.enabled, 'Máy chủ ITFlow chưa được cấu hình Google Drive.', 503);
-    this.prune(this.tokens);
-    const token = this.tokens.get(session);
+    const token = await this.token(session);
     ensure(token, 'Hãy kết nối Google Drive để tiếp tục.', 424);
     let response;
     try {
       response = await this.fetch(url, {
         ...init, redirect: 'error',
-        headers: { ...init.headers, Authorization: 'Bearer ' + token.accessToken },
+        headers: { ...init.headers, Authorization: 'Bearer ' + token.token },
         signal: AbortSignal.timeout(init.body && init.duplex ? 240_000 : 20_000),
       });
     } catch {
@@ -129,7 +140,7 @@ class GoogleDrive {
     }
     if (response.ok || allowedStatuses.includes(response.status)) return response;
     if (response.status === 401) {
-      if (this.tokens.get(session) === token) this.tokens.delete(session);
+      await this.store.invalidateGoogleToken(session, token.stored);
       throw new AppError(424, 'Kết nối Google Drive đã hết hạn. Hãy kết nối lại.');
     }
     const details = await response.json().catch(() => ({}));

@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 const { readFile } = require('node:fs/promises');
+const { request: httpRequest } = require('node:http');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const { createApp } = require('../server');
@@ -78,9 +79,10 @@ function simulateGoogle() {
   };
 }
 
-async function start(google, pool) {
+async function start(google, pool, options = {}) {
   const server = await createApp({ pool, adminEmail, adminPassword: password,
     googleClientId: 'test-client', googleClientSecret: 'test-secret', googleFetch: google.fetch,
+    ...options,
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -88,10 +90,26 @@ async function start(google, pool) {
   return {
     origin,
     async request(path, { cookie, method = 'GET', data, allowOrigin = true, expected = 200 } = {}) {
-      const res = await fetch(origin + path, { method, redirect: 'manual',
-        headers: { ...(cookie ? { Cookie: cookie } : {}), ...(allowOrigin ? { Origin: origin } : {}),
+      const clientRequest = new Request(origin + path, { method,
+        headers: { ...(cookie ? { Cookie: cookie } : {}), ...(allowOrigin ? { Origin: options.origin || origin } : {}),
           ...(data && !(data instanceof FormData) ? { 'Content-Type': 'application/json' } : {}) },
         body: data instanceof FormData ? data : data && JSON.stringify(data),
+      });
+      const payload = clientRequest.body && Buffer.from(await clientRequest.arrayBuffer());
+      const res = await new Promise((resolve, reject) => {
+        const headers = Object.fromEntries(clientRequest.headers);
+        if (options.origin) headers.host = new URL(options.origin).host;
+        if (payload) headers['content-length'] = payload.length;
+        const req = httpRequest(clientRequest.url, { method, headers }, response => {
+          const chunks = [];
+          response.on('data', chunk => chunks.push(chunk));
+          response.on('error', reject);
+          response.on('end', () => resolve(new Response(Buffer.concat(chunks), {
+            status: response.statusCode, headers: response.headers,
+          })));
+        });
+        req.on('error', reject);
+        req.end(payload || undefined);
       });
       const result = res.status === 303 ? null : await res.json();
       assert.equal(res.status, expected, path + ' ' + result?.error);
@@ -112,6 +130,7 @@ test('Drive OAuth, uploads and drafts preserve the project folder and submitter'
   const google = simulateGoogle();
   const pool = testPool();
   const app = await start(google, pool);
+  let otherInstance;
   try {
     async function login(email) {
       const { res } = await app.request('/api/login', { method: 'POST', data: { email, password } });
@@ -147,8 +166,11 @@ test('Drive OAuth, uploads and drafts preserve the project folder and submitter'
     const callback = '/api/google/callback?code=test-code&state=' + redirect.searchParams.get('state');
     const { res: denied } = await app.request(callback, { expected: 303 });
     assert.equal(denied.headers.get('location'), '/?google=failed');
-    const { res: connected } = await app.request(callback, { cookie: oauthCookie, expected: 303 });
+    otherInstance = await start(google, pool, { origin: app.origin, vercel: true });
+    const { res: connected } = await otherInstance.request(callback, { cookie: oauthCookie, expected: 303 });
     assert.equal(connected.headers.get('location'), '/?google=connected');
+    const { res: replayed } = await app.request(callback, { cookie: oauthCookie, expected: 303 });
+    assert.equal(replayed.headers.get('location'), '/?google=failed');
     const { result: unauthorizedPm } = await app.request('/api/workspace', { cookie: pm });
     assert.equal(unauthorizedPm.drive.connected, false);
     const { result: developer } = await app.request('/api/workspace', { cookie: dev });
@@ -160,7 +182,7 @@ test('Drive OAuth, uploads and drafts preserve the project folder and submitter'
     const data = form('folder', 'Deliverables', [[['design', 'notes.txt'], 'expected file content']], [['empty']]);
     await app.request(upload, { method: 'POST', cookie: tester, data, expected: 403 });
     await app.request(upload, { method: 'POST', cookie: dev, data, allowOrigin: false, expected: 403 });
-    const { result: submission } = await app.request(upload, { method: 'POST', cookie: dev, data, expected: 201 });
+    const { result: submission } = await otherInstance.request(upload, { method: 'POST', cookie: dev, data, expected: 201 });
     await app.request(upload, { method: 'POST', cookie: dev, data, expected: 201 });
     const allRecords = () => [...google.records.values()];
     const recordsNamed = name => allRecords().filter(file => file.name === name);
@@ -179,7 +201,11 @@ test('Drive OAuth, uploads and drafts preserve the project folder and submitter'
     assert.equal(recordsNamed('Incomplete')[0].trashed, true);
 
     const large = new Uint8Array(6 * 1024 * 1024);
-    await app.request(path + '/drive/uploads/' + randomUUID(), { method: 'POST', cookie: dev,
+    const largeUpload = path + '/drive/uploads/' + randomUUID();
+    assert.equal((await otherInstance.request('/api/workspace', { cookie: dev })).result.drive.maxBytes, 4 * 1024 * 1024);
+    await otherInstance.request(largeUpload, { method: 'POST', cookie: dev,
+      data: form('file', 'large.bin', [[['large.bin'], large]]), expected: 413 });
+    await app.request(largeUpload, { method: 'POST', cookie: dev,
       data: form('file', 'large.bin', [[['large.bin'], large]]), expected: 201 });
     assert.deepEqual(recordsNamed('large.bin')[0].parents, [rootFolder]);
 
@@ -210,7 +236,10 @@ test('Drive OAuth, uploads and drafts preserve the project folder and submitter'
       assert.equal(google.records.get(draft.driveFileId).mimeType, 'application/vnd.google-apps.' + mime);
       assert.match(draft.driveUrl, /^https:\/\/docs\.google\.com\//);
     }
+    await otherInstance.request('/api/google/disconnect', { method: 'POST', cookie: dev, data: {} });
+    assert.equal((await app.request('/api/workspace', { cookie: dev })).result.drive.connected, false);
   } finally {
+    await otherInstance?.close();
     await app.close();
     await pool.end();
   }

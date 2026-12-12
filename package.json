@@ -7,6 +7,7 @@
   },
   "scripts": {
     "build": "tailwindcss -i ./styles.css -o ./public/app.css --minify",
+    "build:vercel": "npm run build && node build-vercel.js",
     "dev": "npm run build && npm start",
     "start": "node --env-file-if-exists=.env server.js",
     "test": "node --test test/*.test.js"

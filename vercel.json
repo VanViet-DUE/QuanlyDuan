@@ -1,0 +1,29 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci",
+  "buildCommand": "npm run build:vercel",
+  "outputDirectory": "dist/vercel",
+  "fluid": true,
+  "functions": {
+    "api/itflow.js": {
+      "includeFiles": "schema.sql",
+      "maxDuration": 120
+    }
+  },
+  "rewrites": [
+    { "source": "/healthz", "destination": "/api/itflow?itflowPath=healthz" },
+    { "source": "/api/:itflowPath((?!itflow(?:\\.|$)).*)", "destination": "/api/itflow?itflowPath=:itflowPath" }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "same-origin" },
+        { "key": "Strict-Transport-Security", "value": "max-age=31536000" },
+        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" }
+      ]
+    }
+  ]
+}

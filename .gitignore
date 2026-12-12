@@ -2,6 +2,7 @@ node_modules/
 public/app.css
 data/
 dist/
+.vercel/
 .env.*
 !.env.example
 .env

@@ -9,36 +9,16 @@ const { Store, sessionAge } = require('./store');
 const { AppError, ensure, hashPassword, verifyPassword, validatePassword } = require('./shared');
 const { GoogleDrive, callbackPath } = require('./drive');
 const { driveRoutes } = require('./drive-routes');
+const { assets } = require('./site-assets');
 
 const cookieName = 'itflow_session';
 const googleCookieName = 'itflow_google_state';
-const appFile = 'itflow_h_th_ng_qu_n_l_d_n_cntt.html';
-const rootFiles = new Map([
-  ['/', appFile],
-  ['/' + appFile, appFile],
-  ['/app.css', 'public/app.css'],
-  ['/app.js', 'public/app.js'],
-  ['/client.js', 'public/client.js'],
-  ['/chat.js', 'public/chat.js'],
-  ['/submission.js', 'public/submission.js'],
-  ['/favicon.png', 'public/favicon.png'],
-]);
 const types = {
   html: 'text/html; charset=utf-8', js: 'application/javascript; charset=utf-8',
   css: 'text/css; charset=utf-8', woff2: 'font/woff2', png: 'image/png',
 };
 const ignoredPassword = 'dummy-salt:' + '0'.repeat(128);
 const idPattern = '[a-zA-Z0-9-]{1,64}';
-
-function staticFile(path) {
-  if (rootFiles.has(path)) return rootFiles.get(path);
-  if (/^\/fonts\/inter-(latin|vietnamese)-(400|500|600|700)-normal\.woff2$/.test(path)) {
-    return 'node_modules/@fontsource/inter/files/' + path.split('/').at(-1);
-  }
-  if (/^\/icons\/(regular|bold|fill)\/(style\.css|Phosphor(-Bold|-Fill)?\.woff2)$/.test(path)) {
-    return 'node_modules/@phosphor-icons/web/src/' + path.slice('/icons/'.length);
-  }
-}
 
 function json(res, result, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -66,8 +46,8 @@ async function body(req) {
   return result;
 }
 
-function sessionCookie(token, config) {
-  return `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? sessionAge / 1000 : 0}${config.origin?.protocol === 'https:' ? '; Secure' : ''}`;
+function sessionCookie(token, origin) {
+  return `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? sessionAge / 1000 : 0}${origin.startsWith('https:') ? '; Secure' : ''}`;
 }
 
 function cookieValue(headers, name) {
@@ -78,12 +58,6 @@ function googleCookie(state, origin) {
   return `${googleCookieName}=${state}; Path=${callbackPath}; HttpOnly; SameSite=Lax; Max-Age=${state ? 600 : 0}${origin.startsWith('https:') ? '; Secure' : ''}`;
 }
 
-function allowHost(host, server, config) {
-  if (config.origin) return host === config.origin.host;
-  const port = server.address().port;
-  return [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`].includes(host);
-}
-
 function configureOrigin(origin) {
   if (!origin) return undefined;
   const url = new URL(origin);
@@ -92,9 +66,10 @@ function configureOrigin(origin) {
   return url;
 }
 
-function clientAddress(req, hops) {
-  if (hops && typeof req.headers['x-forwarded-for'] === 'string') {
-    const forwarded = req.headers['x-forwarded-for'].split(',').at(-hops)?.trim();
+function clientAddress(req, config) {
+  const header = req.headers[config.vercel ? 'x-vercel-forwarded-for' : 'x-forwarded-for'];
+  if (config.proxyHops && typeof header === 'string') {
+    const forwarded = header.split(',').at(-config.proxyHops)?.trim();
     if (forwarded && isIP(forwarded)) return forwarded;
   }
   return req.socket.remoteAddress || 'unknown';
@@ -107,23 +82,25 @@ function cursor(value) {
   return parsed;
 }
 
-async function createApp(options = {}) {
-  const config = { ...options, origin: configureOrigin(options.origin) };
-  ensure(!config.production || config.origin?.protocol === 'https:',
+async function createHandler(options = {}, localPort = () => undefined) {
+  const config = { ...options };
+  const allowedOrigins = (config.origin ? [config.origin] : config.origins ?? []).map(configureOrigin);
+  ensure(!config.production || (allowedOrigins.length && allowedOrigins.every(url => url.protocol === 'https:')),
     'Khi chạy online, ITFLOW_ORIGIN phải là địa chỉ HTTPS của ứng dụng.');
   ensure(Number.isInteger(config.proxyHops ?? 0) && (config.proxyHops ?? 0) >= 0 && (config.proxyHops ?? 0) <= 5,
     'ITFLOW_PROXY_HOPS phải là số nguyên từ 0 đến 5.');
-  const google = new GoogleDrive(config);
   const pool = config.pool || databasePool(config.databaseUrl, config.production);
   const closeDatabase = () => config.pool ? Promise.resolve() : pool.end();
   const store = new Store(pool);
+  let google;
   try {
+    google = new GoogleDrive(config, store);
     await store.initialize(config);
   } catch (error) {
     await closeDatabase();
     throw error;
   }
-  const drive = driveRoutes(store, google);
+  const drive = driveRoutes(store, google, config);
 
   const routes = [
     ['POST', '/api/projects', (u, _, data) => store.saveProject(u, null, data)],
@@ -143,7 +120,7 @@ async function createApp(options = {}) {
     ['POST', '/api/users', (u, _, data) => store.createUser(u, data)],
   ].map(([method, path, handler]) => [method, new RegExp('^' + path + '$'), handler]);
 
-  const server = createServer(async (req, res) => {
+  const handle = async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     if (config.production) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
@@ -153,11 +130,13 @@ async function createApp(options = {}) {
     ].join('; '));
     try {
       const { method, headers } = req;
-      if (req.url === '/healthz' && method === 'GET') {
+      if ((req.url === '/healthz' || (config.vercel && req.url === '/api/healthz')) && method === 'GET') {
         return json(res, { ok: true });
       }
-      ensure(allowHost(headers.host, server, config), 'Địa chỉ máy chủ không hợp lệ.', 400);
-      const origin = config.origin?.origin ?? 'http://' + headers.host;
+      const port = localPort();
+      const origin = allowedOrigins.length ? allowedOrigins.find(url => url.host === headers.host)?.origin
+        : [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`].includes(headers.host) && 'http://' + headers.host;
+      ensure(origin, 'Địa chỉ máy chủ không hợp lệ.', 400);
       const url = new URL(req.url, origin);
       ensure(url.origin === origin, 'Địa chỉ không hợp lệ.');
       const path = url.pathname;
@@ -167,7 +146,7 @@ async function createApp(options = {}) {
 
       const token = cookieValue(headers, cookieName);
       if (path === callbackPath && method === 'GET') {
-        const result = await google.finish(origin, url.searchParams, cookieValue(headers, googleCookieName), session => store.sessionUser(session));
+        const result = await google.finish(origin, url.searchParams, cookieValue(headers, googleCookieName));
         res.writeHead(303, { Location: '/?google=' + result, 'Set-Cookie': googleCookie('', origin), 'Cache-Control': 'no-store' });
         return res.end();
       }
@@ -176,22 +155,20 @@ async function createApp(options = {}) {
         const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
         const password = typeof data.password === 'string' ? data.password : '';
         ensure(email.length <= 254 && password.length <= 128, 'Email hoặc mật khẩu không đúng.', 401);
-        const loginKey = await store.recordLogin(email, clientAddress(req, config.proxyHops));
+        const loginKey = await store.recordLogin(email, clientAddress(req, config));
         const user = await store.userByEmail(email);
         const valid = await verifyPassword(password, user?.password_hash || ignoredPassword);
         ensure(valid && user, 'Email hoặc mật khẩu không đúng.', 401);
         const newToken = randomBytes(32).toString('hex');
         await store.createSession(user, newToken, token, loginKey);
-        google.disconnect(token);
-        res.setHeader('Set-Cookie', sessionCookie(newToken, config));
+        res.setHeader('Set-Cookie', sessionCookie(newToken, origin));
         return json(res, await drive.workspace(user, newToken));
       }
       if (path.startsWith('/api/')) {
         if (path === '/api/logout' && method === 'POST') {
           await body(req);
-          google.disconnect(token);
           await store.deleteSession(token);
-          res.setHeader('Set-Cookie', sessionCookie('', config));
+          res.setHeader('Set-Cookie', sessionCookie('', origin));
           return json(res, { ok: true });
         }
         let user = await store.sessionUser(token);
@@ -200,13 +177,13 @@ async function createApp(options = {}) {
         if (path === '/api/google/connect' && method === 'POST') {
           await body(req);
           ensure(await store.sessionUser(token), 'Vui lòng đăng nhập để tiếp tục.', 401);
-          const flow = google.start(token, origin);
+          const flow = await google.start(token, origin);
           res.setHeader('Set-Cookie', googleCookie(flow.state, origin));
           return json(res, { redirect: flow.url });
         }
         if (path === '/api/google/disconnect' && method === 'POST') {
           await body(req);
-          google.disconnect(token);
+          await google.disconnect(token);
           return json(res, { ok: true });
         }
         const driveMatch = drive.match(path);
@@ -242,7 +219,7 @@ async function createApp(options = {}) {
         }
         throw new AppError(404, 'Không tìm thấy chức năng này.');
       }
-      const file = staticFile(path);
+      const file = assets.get(path);
       ensure(file && ['GET', 'HEAD'].includes(method), 'Không tìm thấy trang.', 404);
       const localPath = join(__dirname, file);
       const info = await stat(localPath);
@@ -260,28 +237,38 @@ async function createApp(options = {}) {
       }
       json(res, { error: error instanceof AppError ? error.message : 'Có lỗi khi xử lý yêu cầu.' }, error.status ?? 500);
     }
-  });
+  };
+  return { handle, closeDatabase };
+}
+
+async function createApp(options) {
+  const { handle, closeDatabase } = await createHandler(options, () => server.address()?.port);
+  const server = createServer(handle);
   server.on('close', () => {
     void closeDatabase().catch(error => console.error('Không thể đóng pool PostgreSQL.', error.code || error.name));
   });
   return server;
 }
 
+function environmentOptions(env) {
+  return { databaseUrl: env.DATABASE_URL, origin: env.ITFLOW_ORIGIN || env.RENDER_EXTERNAL_URL,
+    proxyHops: Number(env.ITFLOW_PROXY_HOPS ?? (env.RENDER ? 1 : 0)), adminEmail: env.ITFLOW_ADMIN_EMAIL,
+    adminPassword: env.ITFLOW_ADMIN_PASSWORD, googleClientId: env.ITFLOW_GOOGLE_CLIENT_ID,
+    googleClientSecret: env.ITFLOW_GOOGLE_CLIENT_SECRET,
+  };
+}
+
 async function startServer() {
   const production = process.env.NODE_ENV === 'production';
   const host = process.env.ITFLOW_HOST || (production ? '0.0.0.0' : '127.0.0.1');
   const port = Number(process.env.PORT || process.env.ITFLOW_PORT || 3000);
-  const origin = process.env.ITFLOW_ORIGIN || process.env.RENDER_EXTERNAL_URL;
+  const options = environmentOptions(process.env);
   ensure(Number.isInteger(port) && port > 0 && port <= 65535, 'Cổng máy chủ phải là số nguyên từ 1 đến 65535.');
   const styles = await stat(join(__dirname, 'public/app.css')).catch(error => {
     if (error.code !== 'ENOENT') throw error;
   });
   ensure(styles?.size, 'Thiếu public/app.css. Chạy npm run build trước khi khởi động.');
-  const server = await createApp({ databaseUrl: process.env.DATABASE_URL, origin, production,
-    proxyHops: Number(process.env.ITFLOW_PROXY_HOPS ?? (process.env.RENDER ? 1 : 0)), adminEmail: process.env.ITFLOW_ADMIN_EMAIL,
-    adminPassword: process.env.ITFLOW_ADMIN_PASSWORD,
-    googleClientId: process.env.ITFLOW_GOOGLE_CLIENT_ID, googleClientSecret: process.env.ITFLOW_GOOGLE_CLIENT_SECRET,
-  });
+  const server = await createApp({ ...options, production });
   server.on('error', error => {
     console.error(error.message);
     process.exitCode = 1;
@@ -289,7 +276,7 @@ async function startServer() {
   });
   process.once('SIGTERM', () => server.close());
   process.once('SIGINT', () => server.close());
-  server.listen(port, host, () => console.log(`ITFlow đang chạy tại ${origin || 'http://' + host + ':' + port}`));
+  server.listen(port, host, () => console.log(`ITFlow đang chạy tại ${options.origin || 'http://' + host + ':' + port}`));
 }
 
 if (require.main === module) {
@@ -299,4 +286,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createApp };
+module.exports = { createApp, createHandler, environmentOptions };

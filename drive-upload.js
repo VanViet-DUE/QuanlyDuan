@@ -61,9 +61,10 @@ function unpack(metadata, parts) {
   return { mode: metadata.mode, root, note, files, directories: Array.from(directories.values()) };
 }
 
-async function receiveUpload(req, work) {
+async function receiveUpload(req, maxBytes, work) {
+  const sizeError = `Mỗi lần nộp tối đa ${maxBytes / (1024 * 1024)} MiB.`;
   ensure(req.headers['content-type']?.startsWith('multipart/form-data;'), 'Yêu cầu phải chứa dữ liệu tải tệp.', 415);
-  ensure(Number(req.headers['content-length'] || 0) <= maxBytes + 128 * 1024, 'Mỗi lần nộp tối đa 100 MiB.', 413);
+  ensure(Number(req.headers['content-length'] || 0) <= maxBytes + 128 * 1024, sizeError, 413);
   let parser;
   try {
     parser = Busboy({ headers: req.headers, limits: { files: maxFiles, fileSize: maxBytes + 1,
@@ -104,12 +105,12 @@ async function receiveUpload(req, work) {
       const mimeType = /^[\w.+-]+\/[\w.+-]+$/.test(info.mimeType) ? info.mimeType : 'application/octet-stream';
       const part = { path, mimeType, size: 0 };
       parts.set(index, part);
-      stream.on('limit', () => flag('Mỗi lần nộp tối đa 100 MiB.', 413));
+      stream.on('limit', () => flag(sizeError, 413));
       const limit = new Transform({
         transform(chunk, _, next) {
           part.size += chunk.length;
           total += chunk.length;
-          if (total > maxBytes) flag('Mỗi lần nộp tối đa 100 MiB.', 413);
+          if (total > maxBytes) flag(sizeError, 413);
           next(null, issue ? undefined : chunk);
         },
       });

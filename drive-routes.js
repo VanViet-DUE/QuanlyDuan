@@ -5,8 +5,10 @@ const { AppError, ensure, field, own } = require('./shared');
 const taskDrivePath = /^\/api\/tasks\/([a-zA-Z0-9-]{1,64})\/drive\/(drafts|uploads)(?:\/([a-f0-9-]{36}))?(\/submit)?$/;
 const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 
-function driveRoutes(store, google) {
+function driveRoutes(store, google, { vercel }) {
   const active = new Set();
+  // Leave space for the multipart envelope within Vercel's request limit.
+  const uploadLimit = vercel ? 4 * 1024 * 1024 : maxBytes;
   let concurrentUploads = 0;
 
   async function createOnDrive(session, id, taskId, operation) {
@@ -14,7 +16,12 @@ function driveRoutes(store, google) {
     ensure(!active.has(key), 'Thao tác này đang được xử lý. Hãy thử lại sau.', 409);
     active.add(key);
     const created = [];
+    let lease;
     try {
+      if (vercel) {
+        lease = await store.claimDriveOperation(key);
+        ensure(lease, 'Thao tác này đang được xử lý. Hãy thử lại sau.', 409);
+      }
       return await operation(created);
     } catch (error) {
       if (created.length && !await google.rollback(session, created)) {
@@ -23,12 +30,15 @@ function driveRoutes(store, google) {
       throw error;
     } finally {
       active.delete(key);
+      if (lease) await store.releaseDriveOperation(key, lease).catch(error => {
+        console.error('Không thể giải phóng thao tác Drive.', error.code || error.name);
+      });
     }
   }
 
   return {
     async workspace(user, session) {
-      return { ...await store.workspace(user), drive: { ...google.status(session), maxBytes, maxFiles, maxFolders } };
+      return { ...await store.workspace(user), drive: { ...await google.status(session), maxBytes: uploadLimit, maxFiles, maxFolders } };
     },
 
     match(path) {
@@ -52,20 +62,27 @@ function driveRoutes(store, google) {
         }
         const target = await store.driveTarget(user, taskId);
         ensure(google.enabled, 'Máy chủ ITFlow chưa được cấu hình Google Drive.', 503);
-        ensure(google.status(session).connected, 'Hãy kết nối Google Drive để tiếp tục.', 424);
+        ensure((await google.status(session)).connected, 'Hãy kết nối Google Drive để tiếp tục.', 424);
         ensure(concurrentUploads < 4, 'Máy chủ đang xử lý nhiều lượt tải tệp. Hãy thử lại sau.', 503);
         concurrentUploads++;
         try {
-          return await createOnDrive(session, id, taskId, created => receiveUpload(req, async input => {
-            const currentUser = await store.sessionUser(session);
-            ensure(currentUser, 'Vui lòng đăng nhập để tiếp tục.', 401);
-            const folder = await store.driveTarget(currentUser, taskId, target.id);
-            await google.checkFolder(session, folder);
-            const artifact = await uploadToFolder(google, session, folder, input, created);
-            const submitter = await store.sessionUser(session);
-            ensure(submitter, 'Vui lòng đăng nhập để tiếp tục.', 401);
-            return store.saveDriveUpload(submitter, taskId, folder.id, { id, ...artifact }, input.note);
-          }));
+          return await createOnDrive(session, id, taskId, async created => {
+            const finished = await store.uploadedSubmission(user, taskId, id);
+            if (finished) {
+              req.resume();
+              return finished;
+            }
+            return receiveUpload(req, uploadLimit, async input => {
+              const currentUser = await store.sessionUser(session);
+              ensure(currentUser, 'Vui lòng đăng nhập để tiếp tục.', 401);
+              const folder = await store.driveTarget(currentUser, taskId, target.id);
+              await google.checkFolder(session, folder);
+              const artifact = await uploadToFolder(google, session, folder, input, created);
+              const submitter = await store.sessionUser(session);
+              ensure(submitter, 'Vui lòng đăng nhập để tiếp tục.', 401);
+              return store.saveDriveUpload(submitter, taskId, folder.id, { id, ...artifact }, input.note);
+            });
+          });
         } finally {
           concurrentUploads--;
         }
@@ -91,6 +108,8 @@ function driveRoutes(store, google) {
       ensure(typeof input.source === 'string' && own(mimeTypes, input.source), 'Loại tài liệu Google không hợp lệ.');
       const folder = await store.driveTarget(user, taskId);
       return createOnDrive(session, id, taskId, async created => {
+        const finished = await store.driveDraft(user, taskId, id);
+        if (finished) return finished;
         await google.checkFolder(session, folder);
         const artifact = await google.createItem(session, folder.id, folder, name, input.source);
         created.push(artifact.driveFileId);

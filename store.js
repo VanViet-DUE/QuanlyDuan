@@ -145,6 +145,63 @@ class Store {
     if (token) await this.run('DELETE FROM sessions WHERE token_hash = $1', tokenHash(token));
   }
 
+  async startGoogleFlow(session, state, verifier, redirectUri) {
+    const now = Date.now();
+    const result = await this.run(`INSERT INTO google_drive_sessions(session_hash, state_hash, verifier, redirect_uri, flow_expires_at)
+      SELECT token_hash, $2, $3, $4, $5 FROM sessions WHERE token_hash = $1 AND expires_at > $6
+      ON CONFLICT (session_hash) DO UPDATE SET state_hash = excluded.state_hash, verifier = excluded.verifier,
+        redirect_uri = excluded.redirect_uri, flow_expires_at = excluded.flow_expires_at`,
+      tokenHash(session), tokenHash(state), verifier, redirectUri, now + 600_000, now);
+    ensure(result.rowCount, 'Vui lòng đăng nhập để tiếp tục.', 401);
+  }
+
+  async consumeGoogleFlow(state, redirectUri) {
+    // Lock and read the verifier before clearing it, so only one callback can exchange the code.
+    return this.get(`WITH flow AS (
+      SELECT g.session_hash, g.verifier FROM google_drive_sessions g JOIN sessions s ON s.token_hash = g.session_hash
+      WHERE g.state_hash = $1 AND g.redirect_uri = $2 AND g.flow_expires_at > $3
+        AND g.verifier IS NOT NULL AND s.expires_at > $3 FOR UPDATE OF g
+    ) UPDATE google_drive_sessions g SET verifier = NULL FROM flow
+      WHERE g.session_hash = flow.session_hash RETURNING g.session_hash, flow.verifier`, tokenHash(state), redirectUri, Date.now());
+  }
+
+  async saveGoogleToken(state, accessToken, expires) {
+    const result = await this.run(`UPDATE google_drive_sessions g SET access_token = $2, token_expires_at = $3
+      FROM sessions s WHERE g.state_hash = $1 AND g.session_hash = s.token_hash AND s.expires_at > $4`,
+      tokenHash(state), accessToken, expires, Date.now());
+    return Boolean(result.rowCount);
+  }
+
+  async googleToken(session) {
+    if (!session) return null;
+    const token = await this.get(`SELECT access_token FROM google_drive_sessions
+      WHERE session_hash = $1 AND token_expires_at > $2`, tokenHash(session), Date.now());
+    return token?.access_token;
+  }
+
+  async disconnectGoogle(session) {
+    await this.run('DELETE FROM google_drive_sessions WHERE session_hash = $1', tokenHash(session));
+  }
+
+  async invalidateGoogleToken(session, token) {
+    await this.run(`UPDATE google_drive_sessions SET access_token = NULL, token_expires_at = NULL
+      WHERE session_hash = $1 AND access_token = $2`, tokenHash(session), token);
+  }
+
+  async claimDriveOperation(key) {
+    const now = Date.now();
+    const expires = now + 180_000;
+    const result = await this.run(`WITH expired AS (DELETE FROM drive_operations WHERE expires_at <= $2 AND operation_key <> $1)
+      INSERT INTO drive_operations(operation_key, expires_at) VALUES ($1, $3)
+      ON CONFLICT (operation_key) DO UPDATE SET expires_at = excluded.expires_at WHERE drive_operations.expires_at <= $2`,
+      key, now, expires);
+    return result.rowCount ? expires : null;
+  }
+
+  async releaseDriveOperation(key, expires) {
+    await this.run('DELETE FROM drive_operations WHERE operation_key = $1 AND expires_at = $2', key, expires);
+  }
+
   async updatePassword(user, token, hash) {
     await this.transaction(async () => {
       const result = await this.run('UPDATE users SET password_hash = $1 WHERE id = $2 AND password_hash = $3', hash, user.id, user.password_hash);
