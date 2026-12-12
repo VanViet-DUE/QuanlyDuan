@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ITFlow — Quản lý Dự án CNTT Chuyên Nghiệp</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="stylesheet" href="/app.css" />
+  <link rel="stylesheet" href="/icons/regular/style.css" />
+  <link rel="stylesheet" href="/icons/bold/style.css" />
+  <link rel="stylesheet" href="/icons/fill/style.css" />
+  <script src="/client.js" defer></script>
+  <script src="/chat.js" defer></script>
+  <script src="/submission.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body class="min-h-dvh bg-slate-50 text-slate-800 antialiased">
+  <main id="loginScreen" class="min-h-dvh grid place-items-center p-5 bg-linear-to-br from-slate-50 via-white to-indigo-100">
+    <section class="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-xl shadow-indigo-950/5">
+      <div class="flex items-center gap-3">
+        <span id="loginLogo" class="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-600 text-2xl text-white"><i class="ph-bold ph-kanban" aria-hidden="true"></i></span>
+        <div>
+          <p class="text-lg font-bold text-slate-900">ITFlow</p>
+          <p class="text-xs font-medium text-slate-500">Quản lý dự án CNTT</p>
+        </div>
+      </div>
+      <h1 class="mt-7 mb-5 text-2xl font-bold tracking-tight text-slate-900">Đăng nhập</h1>
+      <form id="loginForm" onsubmit="login(event)" class="space-y-4" aria-describedby="loginError">
+        <div>
+          <label for="loginEmail" class="mb-1 block text-sm font-semibold">Email</label>
+          <input id="loginEmail" type="email" autocomplete="username" required maxlength="254" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div>
+          <label for="loginPassword" class="mb-1 block text-sm font-semibold">Mật khẩu</label>
+          <input id="loginPassword" type="password" autocomplete="current-password" required maxlength="128" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <p id="loginError" class="text-sm text-rose-700" role="alert" hidden></p>
+        <button id="loginButton" type="submit" disabled class="w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700">Đăng nhập</button>
+      </form>
+    </section>
+  </main>
+  <div id="workspace" class="h-dvh flex overflow-hidden" hidden>
+
+  <!-- MOBILE SIDEBAR BACKDROP -->
+  <div id="mobileBackdrop" onclick="toggleMobileSidebar()" class="fixed inset-0 bg-slate-900/40 z-30 hidden lg:hidden backdrop-blur-xs"></div>
+
+  <!-- SIDEBAR -->
+  <aside id="sidebar" class="fixed lg:static inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 -translate-x-full lg:translate-x-0">
+    <!-- Brand Header -->
+    <div class="h-16 px-5 flex items-center justify-between border-b border-slate-100">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white shadow-sm">
+          <i class="ph-bold ph-kanban text-lg"></i>
+        </div>
+        <div>
+          <span class="font-bold text-slate-900 tracking-tight text-base">ITFlow</span>
+        </div>
+      </div>
+      <button onclick="toggleMobileSidebar()" aria-label="Đóng menu" class="lg:hidden p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+        <i class="ph ph-x text-lg"></i>
+      </button>
+    </div>
+
+    <!-- Main Navigation -->
+    <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+      <div class="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Không gian làm việc</div>
+      
+      <button onclick="switchMainView('projects')" id="nav-projects" class="nav-btn w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100 transition-colors">
+        <span class="flex items-center gap-2.5">
+          <i class="ph ph-folders text-lg text-slate-500"></i>
+          Dự án nhóm
+        </span>
+        <span id="badge-project-count" class="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">0</span>
+      </button>
+
+      <button onclick="switchMainView('mytasks')" id="nav-mytasks" class="nav-btn w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100 transition-colors">
+        <span class="flex items-center gap-2.5">
+          <i class="ph ph-check-square-offset text-lg text-slate-500"></i>
+          Nhiệm vụ cá nhân
+        </span>
+        <span id="badge-mytask-alert" class="text-xs font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">0</span>
+      </button>
+
+      <button onclick="switchMainView('chat')" id="nav-chat" class="nav-btn w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100 transition-colors">
+        <span class="flex items-center gap-2.5">
+          <i class="ph ph-chats-circle text-lg text-slate-500"></i>
+          Chat nội bộ nhóm
+        </span>
+      </button>
+
+      <!-- Quick Project List -->
+      <div class="pt-5 px-3 pb-1 flex items-center justify-between">
+        <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Dự án đang chạy</span>
+        <button id="btnSidebarNewProject" onclick="openProjectModal()" aria-label="Tạo dự án mới" title="Tạo dự án mới" class="text-slate-400 hover:text-indigo-600 p-1 rounded">
+          <i class="ph-bold ph-plus text-xs"></i>
+        </button>
+      </div>
+      <div id="sidebarProjectList" class="space-y-1">
+        <!-- Populated by JS -->
+      </div>
+    </nav>
+
+    <!-- Current User & Role Info Card -->
+    <div class="p-3 border-t border-slate-100 bg-slate-50/70">
+      <div class="p-2.5 rounded-xl bg-white border border-slate-200/80 shadow-2xs">
+        <div class="flex items-center gap-2.5">
+          <div id="sidebarUserAvatar" class="w-9 h-9 rounded-full bg-indigo-600 text-white font-semibold text-xs flex items-center justify-center shrink-0"></div>
+          <div class="min-w-0 flex-1">
+            <p id="sidebarUserName" class="text-xs font-semibold text-slate-900 truncate"></p>
+            <p id="sidebarUserRoleLabel" class="text-[11px] text-indigo-600 font-medium truncate"></p>
+          </div>
+        </div>
+        <button type="button" onclick="openPasswordModal()" class="mt-2 w-full pt-2 border-t border-slate-100 text-left text-[11px] font-medium text-slate-600 hover:text-indigo-700">
+          <i class="ph ph-lock-key" aria-hidden="true"></i> Đổi mật khẩu
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- MAIN CONTENT AREA -->
+  <div class="flex-1 flex flex-col min-w-0 overflow-hidden">
+    
+    <!-- TOP HEADER -->
+    <header class="h-16 bg-white border-b border-slate-200 px-4 lg:px-6 flex items-center justify-between gap-3 shrink-0">
+      <div class="flex items-center gap-3 min-w-0">
+        <button onclick="toggleMobileSidebar()" aria-label="Mở menu" class="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100">
+          <i class="ph ph-list text-xl"></i>
+        </button>
+        <div id="headerBreadcrumb" class="flex items-center gap-2 text-sm font-medium text-slate-600 truncate">
+          <span class="font-semibold text-slate-900">Danh sách Dự án</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2.5 sm:gap-3 shrink-0">
+        <button id="btnUserAdmin" type="button" onclick="openUserAdmin()" aria-label="Quản lý tài khoản" title="Quản lý tài khoản" class="p-2 rounded-xl text-slate-600 hover:bg-slate-100 border border-slate-200/80" hidden>
+          <i class="ph ph-users-three text-lg" aria-hidden="true"></i>
+        </button>
+
+        <!-- Notification Bell -->
+        <div class="relative">
+          <button onclick="toggleNotificationPopover()" aria-label="Thông báo" class="relative p-2 rounded-xl text-slate-600 hover:bg-slate-100 border border-slate-200/80 transition">
+            <i class="ph ph-bell text-lg"></i>
+            <span id="notifDot" class="hidden absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white"></span>
+          </button>
+          <!-- Notification Dropdown -->
+          <div id="notifPopover" class="hidden absolute -right-11 sm:right-0 mt-2 w-[min(20rem,calc(100vw-2rem))] sm:w-96 bg-white rounded-2xl shadow-xl border border-slate-200 z-50 overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-700">Thông báo & Nhắc hạn</span>
+              <span id="notifCountBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">0</span>
+            </div>
+            <div id="notifList" class="max-h-80 overflow-y-auto divide-y divide-slate-100">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+        </div>
+
+        <button onclick="logout()" type="button" aria-label="Đăng xuất" title="Đăng xuất" class="inline-flex items-center gap-1.5 p-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 border border-slate-200/80">
+          <i class="ph ph-sign-out text-lg" aria-hidden="true"></i><span class="hidden sm:inline">Đăng xuất</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ROLE BANNER (Visual Permission Indicator) -->
+    <div id="roleBanner" class="px-4 lg:px-6 py-2 bg-indigo-50/80 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="flex items-center gap-2 text-indigo-900">
+        <span id="rolePermissionBadge" class="px-2 py-0.5 rounded-md bg-indigo-600 text-white font-semibold text-[11px]">QUYỀN TRƯỞNG NHÓM</span>
+        <span id="rolePermissionDesc">Bạn có toàn quyền tạo dự án, thêm thành viên, tạo giai đoạn, giao task và duyệt/yêu cầu chỉnh sửa kết quả nộp.</span>
+      </div>
+    </div>
+
+    <!-- DYNAMIC VIEWPORT -->
+    <main id="mainViewport" class="flex-1 overflow-y-auto p-4 lg:p-6">
+      <!-- Views rendered dynamically here -->
+    </main>
+  </div>
+
+  <!-- ==================== MODALS ==================== -->
+
+  <!-- 1. MODAL: TẠO / SỬA DỰ ÁN -->
+  <div id="projectModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[92dvh] overflow-y-auto">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <h3 id="projectModalTitle" class="text-base font-bold text-slate-900">Tạo Dự án CNTT mới</h3>
+        <button onclick="closeModal('projectModal')" type="button" aria-label="&#272;&#243;ng" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+          <i class="ph ph-x text-lg"></i>
+        </button>
+      </div>
+      <form id="projectForm" onsubmit="saveProject(event)" class="p-6 space-y-4">
+        <input type="hidden" id="projId" />
+        <div>
+          <label for="projName" class="block text-xs font-semibold text-slate-700 mb-1">Tên dự án <span class="text-rose-500">*</span></label>
+          <input type="text" id="projName" maxlength="160" required placeholder="VD: Hệ thống Quản lý Kho vận Logistics v2.0" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div>
+          <label for="projDesc" class="block text-xs font-semibold text-slate-700 mb-1">Mô tả mục tiêu & phạm vi</label>
+          <textarea id="projDesc" maxlength="5000" rows="3" placeholder="Mô tả ngắn gọn bài toán nghiệp vụ, công nghệ sử dụng..." class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+        </div>
+        <div>
+          <label for="projDriveFolder" class="block text-xs font-semibold text-slate-700 mb-1">Thư mục Google Drive của dự án</label>
+          <input type="url" id="projDriveFolder" maxlength="2048" placeholder="https://drive.google.com/drive/folders/…" aria-describedby="projDriveHelp" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <p id="projDriveHelp" class="mt-1 text-xs text-slate-600">Chia sẻ thư mục cho thành viên để họ có quyền thêm tệp vào đó.</p>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="projStart" class="block text-xs font-semibold text-slate-700 mb-1">Ngày bắt đầu</label>
+            <input type="date" id="projStart" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div>
+            <label for="projEnd" class="block text-xs font-semibold text-slate-700 mb-1">Ngày kết thúc dự kiến</label>
+            <input type="date" id="projEnd" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+        </div>
+        <div>
+          <p id="projMembersLabel" class="block text-xs font-semibold text-slate-700 mb-1.5">Thành viên tham gia dự án</p>
+          <div id="projMembersCheckboxes" role="group" aria-labelledby="projMembersLabel" class="grid max-h-44 overflow-y-auto grid-cols-1 sm:grid-cols-2 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+        <div class="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+          <button type="button" onclick="closeModal('projectModal')" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">Hủy</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-xs">Lưu dự án</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="projectLinkModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <section class="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
+      <div class="mb-4 flex items-center justify-between gap-3">
+        <h2 id="projectLinkModalTitle" class="font-bold text-slate-900">Thêm liên kết chung</h2>
+        <button type="button" onclick="closeModal('projectLinkModal')" aria-label="Đóng" class="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><i class="ph ph-x" aria-hidden="true"></i></button>
+      </div>
+      <form id="projectLinkForm" onsubmit="saveProjectLink(event)" class="space-y-3">
+        <input id="linkProjectId" type="hidden" />
+        <input id="projectLinkId" type="hidden" />
+        <div>
+          <label for="projectLinkTitle" class="block text-xs font-semibold text-slate-700">Tên liên kết</label>
+          <input id="projectLinkTitle" type="text" required maxlength="120" placeholder="Sơ đồ hệ thống, Quy định dự án…" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label for="projectLinkUrl" class="block text-xs font-semibold text-slate-700">Địa chỉ liên kết</label>
+          <input id="projectLinkUrl" type="url" required maxlength="2048" placeholder="https://…" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          <p class="mt-1 text-xs text-slate-600">Hãy cấp quyền xem đường dẫn cho các thành viên dự án.</p>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeModal('projectLinkModal')" class="rounded-xl px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100">Hủy</button>
+          <button type="submit" class="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Lưu liên kết</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <!-- 2. MODAL: QUẢN LÝ THÀNH VIÊN DỰ ÁN -->
+  <div id="memberModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[92dvh] overflow-y-auto">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <h3 class="text-base font-bold text-slate-900">Thành viên tham gia dự án</h3>
+        <button onclick="closeModal('memberModal')" type="button" aria-label="&#272;&#243;ng" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+          <i class="ph ph-x text-lg"></i>
+        </button>
+      </div>
+      <div class="p-6 space-y-4">
+        <p class="text-xs text-slate-500">Chọn thành viên trong tổ chức để thêm hoặc gỡ khỏi dự án này.</p>
+        <div id="memberModalList" class="space-y-2.5">
+          <!-- Populated dynamically -->
+        </div>
+        <div class="pt-3 flex justify-end border-t border-slate-100">
+          <button onclick="closeModal('memberModal')" class="px-4 py-2 rounded-xl text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700">Xong</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. MODAL: THÊM / SỬA GIAI ĐOẠN (PHASE / SPRINT) -->
+  <div id="phaseModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <h3 id="phaseModalTitle" class="text-base font-bold text-slate-900">Thêm Giai đoạn thực hiện</h3>
+        <button onclick="closeModal('phaseModal')" type="button" aria-label="&#272;&#243;ng" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+          <i class="ph ph-x text-lg"></i>
+        </button>
+      </div>
+      <form id="phaseForm" onsubmit="savePhase(event)" class="p-6 space-y-4">
+        <input type="hidden" id="phaseId" />
+        <input type="hidden" id="phaseProjectId" />
+        <div>
+          <label for="phaseName" class="block text-xs font-semibold text-slate-700 mb-1">Tên giai đoạn / Sprint <span class="text-rose-500">*</span></label>
+          <input type="text" id="phaseName" maxlength="160" required placeholder="VD: Giai đoạn 3: Kiểm thử tích hợp & UAT" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div>
+          <label for="phaseDesc" class="block text-xs font-semibold text-slate-700 mb-1">Mục tiêu đầu ra (Deliverables)</label>
+          <textarea id="phaseDesc" maxlength="5000" rows="2" placeholder="VD: Hoàn thiện bộ Testcase, báo cáo Bug và ký biên bản UAT" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="phaseStart" class="block text-xs font-semibold text-slate-700 mb-1">Bắt đầu</label>
+            <input type="date" id="phaseStart" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div>
+            <label for="phaseEnd" class="block text-xs font-semibold text-slate-700 mb-1">Kết thúc</label>
+            <input type="date" id="phaseEnd" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+        </div>
+        <div>
+          <label for="phaseStatus" class="block text-xs font-semibold text-slate-700 mb-1">Trạng thái giai đoạn</label>
+          <select id="phaseStatus" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <option value="not_started">Chưa bắt đầu</option>
+            <option value="in_progress">Đang thực hiện</option>
+            <option value="completed">Hoàn thành</option>
+          </select>
+        </div>
+        <div class="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+          <button type="button" onclick="closeModal('phaseModal')" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">Hủy</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700">Lưu giai đoạn</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 4. MODAL: THÊM NHIỆM VỤ MỚI -->
+  <div id="createTaskModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <h3 id="taskFormTitle" class="text-base font-bold text-slate-900">Giao Nhiệm vụ mới</h3>
+        <button onclick="closeModal('createTaskModal')" type="button" aria-label="&#272;&#243;ng" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+          <i class="ph ph-x text-lg"></i>
+        </button>
+      </div>
+      <form id="createTaskForm" onsubmit="saveNewTask(event)" class="p-6 space-y-4">
+        <input type="hidden" id="newTaskId" />
+        <input type="hidden" id="newTaskProjectId" />
+        <div>
+          <label for="newTaskTitle" class="block text-xs font-semibold text-slate-700 mb-1">Tên nhiệm vụ <span class="text-rose-500">*</span></label>
+          <input type="text" id="newTaskTitle" maxlength="200" required placeholder="VD: Viết đặc tả SRS luồng thanh toán QR" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="newTaskPhase" class="block text-xs font-semibold text-slate-700 mb-1">Thuộc giai đoạn</label>
+            <select id="newTaskPhase" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+          </div>
+          <div>
+            <label for="newTaskAssignee" class="block text-xs font-semibold text-slate-700 mb-1">Người thực hiện</label>
+            <select id="newTaskAssignee" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="newTaskPriority" class="block text-xs font-semibold text-slate-700 mb-1">Độ ưu tiên</label>
+            <select id="newTaskPriority" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="high">🔴 Cao (High)</option>
+              <option value="medium" selected>🟡 Trung bình (Medium)</option>
+              <option value="low">🟢 Thấp (Low)</option>
+            </select>
+          </div>
+          <div>
+            <label for="newTaskDeadline" class="block text-xs font-semibold text-slate-700 mb-1">Hạn hoàn thành (Deadline) <span class="text-rose-500">*</span></label>
+            <input type="date" id="newTaskDeadline" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+        </div>
+        <div>
+          <label for="newTaskDesc" class="block text-xs font-semibold text-slate-700 mb-1">Mô tả chi tiết & Tiêu chí nghiệm thu (DoD)</label>
+          <textarea id="newTaskDesc" maxlength="5000" rows="3" placeholder="Nêu rõ yêu cầu kỹ thuật, định dạng file nộp lên Google Drive..." class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+        </div>
+        <div class="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+          <button type="button" onclick="closeModal('createTaskModal')" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">Hủy</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700">Lưu nhiệm vụ</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 5. MODAL: CHI TIẾT NHIỆM VỤ & NỘP KẾT QUẢ GOOGLE DRIVE -->
+  <div id="taskDetailModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
+      <!-- Modal Header -->
+      <div class="px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-4 bg-slate-50/70">
+        <div>
+          <div class="flex flex-wrap items-center gap-2 mb-1">
+            <span id="tdCode" class="text-xs font-mono font-semibold text-slate-500 bg-slate-200/70 px-2 py-0.5 rounded">TASK-01</span>
+            <span id="tdProjectBadge" class="text-xs font-medium text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded">Dự án</span>
+            <span id="tdPhaseBadge" class="text-xs font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded">Giai đoạn</span>
+          </div>
+          <h3 id="tdTitle" class="text-lg font-bold text-slate-900 leading-snug">Tên nhiệm vụ</h3>
+        </div>
+        <button onclick="closeModal('taskDetailModal')" type="button" aria-label="&#272;&#243;ng" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200/60 shrink-0">
+          <i class="ph ph-x text-xl"></i>
+        </button>
+      </div>
+
+      <!-- Modal Body (Scrollable) -->
+      <div id="taskDetailBody" class="flex-1 overflow-y-auto p-6 space-y-6">
+        <!-- Rendered dynamically by openTaskDetail(taskId) -->
+      </div>
+    </div>
+  </div>
+
+  <div id="userAdminModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <section class="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
+      <div class="mb-4 flex items-center justify-between gap-3">
+        <h2 class="font-bold text-slate-900">Quản lý tài khoản</h2>
+        <button type="button" onclick="closeModal('userAdminModal')" aria-label="Đóng" class="p-2 text-slate-500"><i class="ph ph-x"></i></button>
+      </div>
+      <ul id="accountList" class="mb-4 max-h-44 overflow-y-auto divide-y divide-slate-100"></ul>
+      <form onsubmit="createUser(event)" class="space-y-3 border-t border-slate-200 pt-4">
+        <div><label for="accountName" class="text-xs font-semibold">Họ và tên</label><input id="accountName" required maxlength="100" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></div>
+        <div><label for="accountEmail" class="text-xs font-semibold">Email</label><input id="accountEmail" type="email" required maxlength="254" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></div>
+        <div><label for="accountPassword" class="text-xs font-semibold">Mật khẩu ban đầu</label><input id="accountPassword" type="password" required minlength="10" maxlength="128" autocomplete="new-password" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></div>
+        <div><label for="accountRole" class="text-xs font-semibold">Vai trò</label><select id="accountRole" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+          <option value="BA">Business Analyst (BA)</option><option value="DEV">Developer</option><option value="TESTER">QA / Tester</option><option value="PM">Trưởng nhóm (PM)</option>
+        </select></div>
+        <button type="submit" class="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Tạo tài khoản</button>
+      </form>
+    </section>
+  </div>
+
+  <div id="passwordModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <section class="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+      <div class="mb-4 flex items-center justify-between gap-3">
+        <h2 class="font-bold text-slate-900">Đổi mật khẩu</h2>
+        <button type="button" onclick="closeModal('passwordModal')" aria-label="Đóng" class="p-2 text-slate-500"><i class="ph ph-x"></i></button>
+      </div>
+      <form onsubmit="changePassword(event)" class="space-y-3">
+        <div><label for="currentPassword" class="text-xs font-semibold">Mật khẩu hiện tại</label><input id="currentPassword" type="password" required maxlength="128" autocomplete="current-password" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></div>
+        <div><label for="newPassword" class="text-xs font-semibold">Mật khẩu mới</label><input id="newPassword" type="password" required minlength="10" maxlength="128" autocomplete="new-password" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></div>
+        <button type="submit" class="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Lưu mật khẩu</button>
+      </form>
+    </section>
+  </div>
+
+  <div id="chatDriveModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <section class="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
+      <div class="mb-4 flex items-center justify-between gap-3">
+        <h2 class="font-bold text-slate-900">Đính kèm tài liệu Google Drive</h2>
+        <button type="button" onclick="closeModal('chatDriveModal')" aria-label="Đóng" class="p-2 text-slate-500"><i class="ph ph-x"></i></button>
+      </div>
+      <form onsubmit="attachDrive(event)" class="space-y-3">
+        <div><label for="chatDriveName" class="text-xs font-semibold">Tên tài liệu</label><input id="chatDriveName" required maxlength="255" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></div>
+        <div><label for="chatDriveUrl" class="text-xs font-semibold">Liên kết chia sẻ</label><input id="chatDriveUrl" type="url" required maxlength="2048" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></div>
+        <div class="flex items-center justify-between gap-3">
+          <a href="https://drive.google.com/" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold text-indigo-700 underline">Mở Google Drive ↗</a>
+          <button type="submit" class="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Đính kèm</button>
+        </div>
+      </form>
+    </section>
+  </div>
+  </div>
+
+  <div id="toastContainer" aria-live="polite" class="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 pointer-events-none max-w-[calc(100%-2rem)]"></div>
+</body>
+</html>
