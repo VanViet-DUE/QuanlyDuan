@@ -169,6 +169,7 @@ test('online configuration accepts the HTTPS host and sets a secure session cook
     await assert.rejects(createApp({ pool, production: true }), /HTTPS/);
     app = await start({ pool, production: true, origin, adminEmail: body.email, adminPassword: body.password });
     assert.equal((await app.send('/healthz')).status, 200);
+    assert.deepEqual((await app.send('/healthz?itflowPath=healthz')).data, { ok: true });
     assert.equal((await app.send('/api/workspace')).status, 400);
     assert.equal((await app.send('/api/login', { method: 'POST', body, hostOverride: host,
       originOverride: 'https://other.example.test' })).status, 403);

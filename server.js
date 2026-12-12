@@ -130,7 +130,8 @@ async function createHandler(options = {}, localPort = () => undefined) {
     ].join('; '));
     try {
       const { method, headers } = req;
-      if ((req.url === '/healthz' || (config.vercel && req.url === '/api/healthz')) && method === 'GET') {
+      const requestPath = req.url.split('?', 1)[0];
+      if ((requestPath === '/healthz' || (config.vercel && requestPath === '/api/healthz')) && method === 'GET') {
         return json(res, { ok: true });
       }
       const port = localPort();
